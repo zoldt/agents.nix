@@ -1,11 +1,17 @@
-{inputs, ...}: {
+{
+  hermes-agent,
+  hermes-webui,
+  hermex-push,
+  honcho,
+  oh-my-hermes,
+  ...
+}: {
   flake.modules.nixos.hermes = {
     config,
     lib,
     pkgs,
     ...
   }: let
-    inherit (inputs) hermes-agent hermes-webui;
     cfg = config.services.hermes-agent;
     inherit (config.zoldt.agents.hermes) credentials;
     secretEnv = import ../../_lib/secret-env.nix {inherit lib pkgs;};
@@ -50,9 +56,9 @@
         };
 
         extraPlugins = [
-          (plugin "honcho" "${inputs.honcho}/hermes-plugin-honcho")
-          (plugin "omh" "${inputs.oh-my-hermes}/src/plugin_bundle/omh")
-          (plugin "hermex-push" "${inputs.hermex-push}/plugin")
+          (plugin "honcho" "${honcho}/hermes-plugin-honcho")
+          (plugin "omh" "${oh-my-hermes}/src/plugin_bundle/omh")
+          (plugin "hermex-push" "${hermex-push}/plugin")
         ];
         extraPythonPackages = [
           (cfg.package.python.pkgs.callPackage ./_honcho-ai.nix {inherit (pkgs) fetchPypi;})

@@ -1,4 +1,4 @@
-{inputs, ...}: {
+{paseo, ...}: {
   # The Paseo daemon: per user under Home Manager, or as a system service.
   flake.modules.homeManager.paseo = {
     config,
@@ -27,7 +27,7 @@
     pkgs,
     ...
   }: {
-    imports = [inputs.paseo.nixosModules.default];
+    imports = [paseo.nixosModules.default];
 
     # Paseo inherits the service user's profiles; keep the enabled provider CLIs available without Home Manager.
     environment.systemPackages = [

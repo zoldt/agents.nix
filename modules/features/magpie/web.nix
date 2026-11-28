@@ -1,4 +1,4 @@
-{inputs, ...}: {
+{quadlet-nix, ...}: {
   flake.modules.nixos.magpie = {
     config,
     lib,
@@ -9,7 +9,7 @@
     secretEnv = import ../../_lib/secret-env.nix {inherit lib pkgs;};
     magpie = secretEnv "magpie" {MAGPIE_WEB_KEY = cfg.credentials.magpie-web-key;};
   in {
-    imports = [inputs.quadlet-nix.nixosModules.quadlet];
+    imports = [quadlet-nix.nixosModules.quadlet];
 
     options.zoldt.agents.magpie = {
       listenAddress = lib.mkOption {

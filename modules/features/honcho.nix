@@ -1,4 +1,4 @@
-{inputs, ...}: {
+{quadlet-nix, ...}: {
   flake.modules.nixos.honcho = {
     config,
     lib,
@@ -101,7 +101,7 @@
       };
     };
   in {
-    imports = [inputs.quadlet-nix.nixosModules.quadlet];
+    imports = [quadlet-nix.nixosModules.quadlet];
 
     options.zoldt.agents.honcho.credentials = import ../_lib/credentials.nix lib ["honcho-db-password" "deepseek-api-key" "openrouter-api-key"];
 
