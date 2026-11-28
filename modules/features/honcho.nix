@@ -7,7 +7,7 @@
   }: let
     inherit (config.virtualisation.quadlet) networks volumes;
     inherit (config.zoldt.agents.honcho) credentials;
-    secretEnv = import ./_secret-env.nix {inherit lib pkgs;};
+    secretEnv = import ../_lib/secret-env.nix {inherit lib pkgs;};
     db = secretEnv "honcho-db" {POSTGRES_PASSWORD = credentials.honcho-db-password;};
     apiEnv = secretEnv "honcho-api" {PGPASSWORD = credentials.honcho-db-password;};
     keys = secretEnv "honcho-models" {
@@ -103,7 +103,7 @@
   in {
     imports = [inputs.quadlet-nix.nixosModules.quadlet];
 
-    options.zoldt.agents.honcho.credentials = import ./_credentials.nix lib ["honcho-db-password" "deepseek-api-key" "openrouter-api-key"];
+    options.zoldt.agents.honcho.credentials = import ../_lib/credentials.nix lib ["honcho-db-password" "deepseek-api-key" "openrouter-api-key"];
 
     config = {
       virtualisation.podman.enable = true;

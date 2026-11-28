@@ -8,7 +8,7 @@
     inherit (inputs) hermes-agent hermes-webui;
     cfg = config.services.hermes-agent;
     inherit (config.zoldt.agents.hermes) credentials;
-    secretEnv = import ./_secret-env.nix {inherit lib pkgs;};
+    secretEnv = import ../../_lib/secret-env.nix {inherit lib pkgs;};
     gateway = secretEnv "hermes-agent" {
       DEEPSEEK_API_KEY = credentials.deepseek-api-key;
       OPENCODE_GO_API_KEY = credentials.opencode-api-key;
@@ -22,7 +22,7 @@
   in {
     imports = [hermes-agent.nixosModules.default hermes-webui.nixosModules.default];
 
-    options.zoldt.agents.hermes.credentials = import ./_credentials.nix lib ["deepseek-api-key" "opencode-api-key" "hermes-api-server-key" "hermes-dashboard-password"];
+    options.zoldt.agents.hermes.credentials = import ../../_lib/credentials.nix lib ["deepseek-api-key" "opencode-api-key" "hermes-api-server-key" "hermes-dashboard-password"];
 
     config = {
       systemd.services = {
