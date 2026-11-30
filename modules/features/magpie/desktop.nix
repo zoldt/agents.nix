@@ -19,32 +19,89 @@
     # opened by hand afterwards *uses* this service's gateway, so there is no port
     # fight. Don't run `magpie autostart on` here: its `~/.config/autostart/
     # magpie.desktop` hard-codes a store path and races this unit for the port.
+    #
+    # With `remote` set, this magpie takes its providers, routing, MCP servers,
+    # skills and prompts from another magpie (a "Remote magpie", added with a
+    # gateway key that may use all of it); this one only wires the local agents.
     {
       config,
+      lib,
       pkgs,
       ...
-    }: {
-      home.packages = [pkgs.magpie-desktop];
+    }: let
+      cfg = config.zoldt.agents.magpie-desktop;
+      magpie = "${pkgs.magpie-desktop}/bin/magpie-desktop";
+    in {
+      options.zoldt.agents.magpie-desktop.remote = lib.mkOption {
+        default = null;
+        description = "Another magpie to take every setting from.";
+        type = lib.types.nullOr (lib.types.submodule {
+          options = {
+            url = lib.mkOption {
+              type = lib.types.str;
+              example = "https://magpie.example.com";
+              description = "Its gateway address.";
+            };
+            keyFile = lib.mkOption {
+              type = lib.types.str;
+              description = "File holding a gateway key that may use all of it.";
+            };
+            id = lib.mkOption {
+              type = lib.types.str;
+              default = "home";
+              description = "The provider id it gets here; its models are <id>/…";
+            };
+          };
+        });
+      };
 
-      systemd.user.services.magpie = {
-        Unit = {
-          Description = "magpie gateway";
-          Wants = ["network-online.target"];
-          After = ["network-online.target"];
+      config = {
+        home.packages = [pkgs.magpie-desktop];
+
+        # Add the remote once, and keep its key in step with the file after.
+        systemd.user.services.magpie-remote = lib.mkIf (cfg.remote != null) {
+          Unit = {
+            Description = "magpie: use ${cfg.remote.url}";
+            After = ["magpie.service"];
+            Wants = ["magpie.service"];
+          };
+          Service = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = toString (pkgs.writeShellScript "magpie-remote" ''
+              set -eu
+              key="$(cat ${lib.escapeShellArg cfg.remote.keyFile})"
+              if ${magpie} provider ${lib.escapeShellArg cfg.remote.id} >/dev/null 2>&1; then
+                ${magpie} provider key ${lib.escapeShellArg cfg.remote.id} "$key"
+              else
+                ${magpie} provider add remote-magpie "$key" \
+                  url=${lib.escapeShellArg cfg.remote.url} id=${lib.escapeShellArg cfg.remote.id}
+              fi
+            '');
+          };
+          Install.WantedBy = ["default.target"];
         };
-        Service = {
-          Type = "simple";
-          ExecStart = "${pkgs.magpie-desktop}/bin/magpie-desktop serve";
-          Restart = "on-failure";
-          RestartSec = 5;
-          Environment = [
-            # `magpie daemon install` records the PATH it was installed from; on
-            # Nix the profile directories are the equivalent, and through them the
-            # agents and MCP servers it starts find node, bun and the agent CLIs.
-            "PATH=/run/wrappers/bin:${config.home.profileDirectory}/bin:/run/current-system/sw/bin"
-          ];
+
+        systemd.user.services.magpie = {
+          Unit = {
+            Description = "magpie gateway";
+            Wants = ["network-online.target"];
+            After = ["network-online.target"];
+          };
+          Service = {
+            Type = "simple";
+            ExecStart = "${pkgs.magpie-desktop}/bin/magpie-desktop serve";
+            Restart = "on-failure";
+            RestartSec = 5;
+            Environment = [
+              # `magpie daemon install` records the PATH it was installed from; on
+              # Nix the profile directories are the equivalent, and through them the
+              # agents and MCP servers it starts find node, bun and the agent CLIs.
+              "PATH=/run/wrappers/bin:${config.home.profileDirectory}/bin:/run/current-system/sw/bin"
+            ];
+          };
+          Install.WantedBy = ["default.target"];
         };
-        Install.WantedBy = ["default.target"];
       };
     };
 }
