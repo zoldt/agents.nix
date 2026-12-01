@@ -14,7 +14,7 @@ nixpkgs.overlays = [
 
 Then import what you want:
 
-- `modules.homeManager`: `ai` (agent CLIs), `claude`, `pi`, `paseo`, and either `magpie-cli` (headless gateway) or `magpie-desktop`.
+- `modules.homeManager`: `ai` (agent CLIs), `claude`, `pi`, `paseo`, `hermes-desktop` (attached to a remote Hermes), and either `magpie-cli` (headless gateway) or `magpie-desktop`.
 - `modules.nixos`: `hermes`, `honcho`, `magpie`, `paseo`.
 
 The NixOS services read their credentials from files at runtime. Each one takes
