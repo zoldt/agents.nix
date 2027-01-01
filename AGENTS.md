@@ -19,14 +19,25 @@ input.
 ## Core principles
 
 - **One way to do each thing.** Follow these rules even when nearby code
-  doesn't; update `AGENTS.md` in the same change when a rule changes.
-- **Research upstream APIs before writing code.** Check actual public APIs,
-  exports, and docs before writing custom wrappers or glue; prefer upstream
-  options and helpers and say what you checked if nothing fits.
+  doesn't; update `AGENTS.md` in the same change when a rule changes. Ask
+  before introducing a new recurring convention.
+- **Research upstream APIs before writing code.** Inspect actual public APIs,
+  top-level exports, helpers, and live docs before writing custom code,
+  wrappers, or glue — do not stop at the first snippet that appears to work.
+  Prefer nixpkgs packages, upstream NixOS / Home Manager options, Den
+  batteries (`den.batteries.*`), and built-in library helpers over custom code.
+  Do not write shell scripts or wrapper boilerplate when a pure flake output
+  (`flake.*` + `nix eval --raw`) or direct runnable package (`packages.<name>`)
+  already fits. When nothing upstream fits, briefly state what docs or exports
+  you checked and why before writing custom code.
 - **Code is the docs.** Put *why* in comments beside the code; keep
   `README.md` as an export/layout/command map and `AGENTS.md` for rules.
 - **Names and formatting.** Use kebab-case for files, modules, aspects, and
   options. Format with `nix fmt` (`alejandra`).
+- **Scope and verification.** Treat docs-only requests as docs-only, keep
+  rules with the component that owns them, and verify the requested outcome on
+  the affected target before calling it fixed (reporting separately what was
+  edited, checked, and activated).
 
 ## Look up current docs first
 
@@ -53,6 +64,11 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
     OAuth, and session state in `$HOME`. Never rely on `git-sync` or a mutable
     dotfiles repo.
   - AI tool packages via `packages.<system>.*` and `overlays.default`.
+- **Global rules (`agents.rules`)**: Single source of truth for Trent's
+  universal cross-repo general rules (Context, Scope, Verification, Git
+  handoff, Issue tracking, Upstream-first API research, One way to do each
+  thing, Code is the docs, non-interactive shell flags), baked into wrapped
+  agents so they do not need to be synced across repos.
 - **Denful module requirements**:
   - **Do NOT reuse Home Manager's `programs.*`** (`programs.mcp`,
     `programs.claude-code`, `programs.codex`, etc.) for MCP, skills, rules, or
@@ -75,6 +91,32 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
   Stub every planned aspect and schema module as `{ }` (and `overlays.default`
   as `_final: _prev: { }`) so `zen` can wire them immediately without defensive
   shims.
+- **Auto-discovery (`import-tree`) & layout**: Every `.nix` file under
+  `modules/` is imported automatically; prefix helper files or directories
+  imported explicitly with `_` so `import-tree` skips them. Keep flake/Den
+  wiring flat in `modules/` and put implementation details (including
+  `dev-shells/` with `nixd` + `alejandra`, never installed system-wide) in
+  domain directories.
+- **Flake output placement**: Use `flake.*` (no `perSystem`) for pure
+  system-independent outputs; use `perSystem` for repo utilities
+  (`devShells.*`, `formatter = pkgs.alejandra`, standalone runnable
+  `packages.<name>`). Expose runnable scripts/CLIs directly as
+  `packages.<name>` rather than adding redundant `apps.<name>` wrappers.
+- **Den & NixOS gotchas**:
+  - Keep `imports = [ ... ];` at the top level of a NixOS / Home Manager
+    module, never inside `lib.mkMerge`.
+  - Use `agents.schema.conf` / `den.schema.conf` for single-valued scalar
+    options; reserve `den.attributes` for multi-producer pools (readers
+    always receive a list).
+  - Deliver Home Manager config at top-level `homeManager` for aspects included
+    on a user or standalone home, and via `provides.to-users.homeManager` for
+    aspects included on a host targeting its hosted users.
+  - Never write defensive `lib.optional` existence-check shims for sibling
+    exports; rely on `{ }` stubs and real contracts.
+  - Never evaluate an unset `sops` option like
+    `config.sops.defaultSopsFile != null`; gate service-side `sops.secrets` on
+    `options ? sops` (or `options.sops.defaultSopsFile.isDefined`) in a
+    separate module from `imports`.
 - **Keep `numtide/llm-agents.nix`'s `nixpkgs` unfollowed** (no
   `inputs.nixpkgs.follows`) so builds hit the numtide binary cache.
 - **MCP servers**: Declare shared MCP servers once under `agents.mcp` and wire
@@ -89,7 +131,7 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
 modules/
   dendritic.nix   # flake-file + den + agents namespace bootstrap, alejandra formatter
   defaults.nix    # shared defaults, agents.schema.conf, and { } stubs
-  dev-shells/     # repo devShells
+  dev-shells/     # repo devShells (nix.nix: nixd, alejandra)
   rules/          # global agent rules (agents.rules)
   skills/         # agent skills wiring (agents.skills)
   mcp/            # shared MCP server definitions (agents.mcp)
@@ -102,7 +144,8 @@ modules/
 
 - Stage new `.nix` files explicitly by name (`git add <file>`, never
   `git add -A`) — flakes only see Git-tracked files.
-- Run `nix fmt` and `nix flake check` before pushing.
+- Run `nix fmt` and `nix flake check` (including `check-flake-file`) before
+  pushing.
 - Call reusable CI workflows from [zoldt/.github](https://github.com/zoldt/.github)
   pinned by commit SHA instead of duplicating workflow YAML.
 - Land changes on `main` via pull requests on topic branches.
