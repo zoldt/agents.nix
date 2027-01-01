@@ -11,10 +11,10 @@ exports, layout, and commands.
 This repo owns AI harnesses, AI tool packages, global agent rules and skills,
 shared MCP server definitions, standalone wrapped agent packages, and
 server-side agent services. Put non-AI packages and generic modules in
-`zoldt/packages.nix`, Neovim in `zoldt/nvim.nix`, host configs in `zoldt/zen`,
-and secrets in `zoldt/secrets.nix`. Ignore `zoldt/agents.nix.old` unless
-intentionally porting a feature into Den. Never add `zoldt/zen` as a flake
-input.
+`zoldt/packages.nix`, Neovim and reusable dev shells in `zoldt/dev.nix`, host
+configs in `zoldt/zen`, and secrets in `zoldt/secrets.nix`. Ignore
+`zoldt/agents.nix.old` unless intentionally porting a feature into Den. Never
+add `zoldt/zen` as a flake input.
 
 ## Core principles
 
@@ -33,7 +33,9 @@ input.
 - **Code is the docs.** Put *why* in comments beside the code; keep
   `README.md` as an export/layout/command map and `AGENTS.md` for rules.
 - **Names and formatting.** Use kebab-case for files, modules, aspects, and
-  options. Format with `nix fmt` (`alejandra`).
+  options. Format with `nix fmt` (`pkgs.nixfmt-tree`, official RFC 166
+  `nixfmt` with `[ whitespace ]` and `{ whitespace }`). `flake-file.formatter`
+  uses its built-in default `pkgs: pkgs.nixfmt` — do not override it.
 - **Scope and verification.** Treat docs-only requests as docs-only, keep
   rules with the component that owns them, and verify the requested outcome on
   the affected target before calling it fixed (reporting separately what was
@@ -78,6 +80,11 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
     `includes` activates a harness (`[ agents.omp ]`, later
     `[ agents.claude-code ]`), and namespace merging in `zen` extends
     `agents.<harness>` or `agents.{rules,skills,mcp}` directly.
+  - Always include a `description` string on any custom `den.classes.<name>`
+    or `agents.classes.<name>` declaration (required by Den's
+    `classSchemaType`).
+  - Use direct nesting for new sub-aspects (`agents.<group>.<child>`),
+    reserving `provides` for cross-entity routing (`provides.to-users.homeManager`).
   - Never export `__functor`-based factories or non-context named-arg factory
     functions directly as top-level keys in `flake.denful.agents` (Den's
     `namespace.nix` strips `__functor` on import, and `coercedProviderType`
@@ -95,11 +102,16 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
   `modules/` is imported automatically; prefix helper files or directories
   imported explicitly with `_` so `import-tree` skips them. Keep flake/Den
   wiring flat in `modules/` and put implementation details (including
-  `dev-shells/` with `nixd` + `alejandra`, never installed system-wide) in
-  domain directories.
+  `dev-shells/`, never installed system-wide) in domain directories.
+- **Dev shell convention**: `modules/dev-shells/nix.nix` exposes
+  `devShells.<system>.nix` (aliased to `devShells.<system>.default`) and
+  inherits from [zoldt/dev.nix](https://github.com/zoldt/dev.nix)
+  (`inputsFrom = [ inputs.dev.devShells.${system}.nix ]` or includes
+  `inputs'.dev.packages.default`) so Trent's `nvf` Neovim, `nixd`, `nixfmt`,
+  and `nixfmt-tree` are always available in the shell.
 - **Flake output placement**: Use `flake.*` (no `perSystem`) for pure
   system-independent outputs; use `perSystem` for repo utilities
-  (`devShells.*`, `formatter = pkgs.alejandra`, standalone runnable
+  (`devShells.*`, `formatter = pkgs.nixfmt-tree`, standalone runnable
   `packages.<name>`). Expose runnable scripts/CLIs directly as
   `packages.<name>` rather than adding redundant `apps.<name>` wrappers.
 - **Den & NixOS gotchas**:
@@ -124,14 +136,16 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
   (`Bearer ${VAR}`), never hardcoded.
 - **Secrets**: Declare service-specific `sops.secrets.<name>` beside the agent
   NixOS service that reads them (never in `zen`), safely gated on `options ? sops`.
-- **Declarative `flake.nix`**: Edit `flake-file.inputs` and run
+- **Standard `nixpkgs` URL & declarative `flake.nix`**: Set
+  `flake-file.inputs.nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";`
+  (leaving `llm-agents.nix` unfollowed). Edit `flake-file.inputs` and run
   `nix run .#write-flake`; never hand-edit `flake.nix`.
 
 ```text
 modules/
-  dendritic.nix   # flake-file + den + agents namespace bootstrap, alejandra formatter
+  dendritic.nix   # flake-file + den + agents namespace bootstrap, nixfmt-tree formatter
   defaults.nix    # shared defaults, agents.schema.conf, and { } stubs
-  dev-shells/     # repo devShells (nix.nix: nixd, alejandra)
+  dev-shells/     # repo devShells (nix.nix: inherits zoldt/dev.nix)
   rules/          # global agent rules (agents.rules)
   skills/         # agent skills wiring (agents.skills)
   mcp/            # shared MCP server definitions (agents.mcp)
