@@ -17,22 +17,101 @@ verification workflow.
 
 | Export | Kind | Initial stub | Purpose |
 | --- | --- | --- | --- |
-| `denful.agents.omp` | Den aspect | `{ }` | Wrapped `omp` harness — first harness configured end-to-end (future harnesses like `agents.claude-code` follow the same pattern) |
-| `denful.agents.rules` | Den aspect | `{ }` | Global cross-repo agent rules baked into harnesses and extensible in `zen` |
-| `denful.agents.skills` | Den aspect | `{ }` | Declarative agent skills baked into harnesses (not Home Manager `programs.*`) |
-| `denful.agents.mcp` | Den aspect | `{ }` | Shared MCP server definitions with env-var tokens (not Home Manager `programs.mcp`) |
+| `homeModules.default` | Home Manager module | `{ }` | Standard module (single source of truth) declaring top-level `agents.*` (`rules`, `skills`, `mcp`, `omp`, future `claude-code`/`codex`, etc.) with zero side effects on Home Manager `programs.*` |
+| `nixosModules.default` | NixOS module | `{ }` | Standard module (single source of truth) declaring server-side agent services (`agents.paseo`, etc.) with backend-agnostic secret inputs (`file`, `env`, `command` — no `sops-nix` coupling) |
+| `denful.agents.base` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` / `nixosModules.default` so Den consumers get the `agents.*` option schema without duplicating logic |
+| `denful.agents.omp` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and setting `agents.omp.enable = true` (does **not** pull `rules`/`skills`/`mcp` as hidden side-effect `includes`) |
+| `denful.agents.rules` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling global `agents.rules` (extensible in `zen`) |
+| `denful.agents.skills` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling shared `agents.skills` |
+| `denful.agents.mcp` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling shared `agents.mcp` |
+| `denful.agents.paseo` | Den aspect | `{ }` | Thin wrapper importing `nixosModules.default` and setting `agents.paseo.enable = true` |
 | `denful.agents.schema.conf` | Den schema module | `{ }` | Optional typed per-user/home harness tunables imported into `den.schema.conf` |
-| `packages.<system>.omp` | Standalone package | *(placeholder)* | `nix run github:zoldt/agents.nix#omp` (immutable config/rules/skills/MCP baked in; mutable auth/session state in `$HOME`) |
+| `packages.<system>.omp` | Standalone package | *(placeholder)* | `nix run github:zoldt/agents.nix#omp` (default rules/skills/MCP baked in; mutable auth/session state in `$HOME`) |
 | `overlays.default` | nixpkgs overlay | `_final: _prev: { }` | Exposes custom AI tool packages on `pkgs` |
 | `devShells.<system>.nix` (aliased to `devShells.<system>.default`) | Dev shell | *(from `zoldt/dev.nix`)* | Inherits `inputs.dev.devShells.${system}.nix` (`nvim`, `nixd`, `nixfmt`, `nixfmt-tree`) |
 | `formatter.<system>` | Formatter | `pkgs.nixfmt-tree` | Official RFC 166 `nixfmt` via `nixfmt-tree` |
 
-Consuming from `zoldt/zen`:
+## Interface (`agents.*`)
+
+`homeModules.default` and `nixosModules.default` declare a clean `agents.*`
+namespace independent of Home Manager's `programs.*` options:
+
+```nix
+# homeModules.default — zero side effects on programs.{claude-code,codex,mcp,agent-skills,...}
+agents = {
+  rules = {
+    defaults.enable = true;        # Trent's universal cross-repo rules
+    extra = { ... };               # merged across modules/aspects; consumed by every enabled harness
+  };
+
+  skills = {
+    # Built via agent-skills.lib.agent-skills (never imports programs.agent-skills)
+    sources = { ... };
+    enable = [ ... ];              # installs to ~/.agents/skills + per-harness targets
+    explicit = { ... };            # per-skill path/target overrides
+  };
+
+  mcp.servers.<name> = {           # shared across every enabled harness (never touches programs.mcp)
+    url = "...";                   # or command + args
+    headers = {
+      Authorization = "Bearer \${API_TOKEN}"; # env-var ref or secret-source wiring, never hardcoded
+    };
+  };
+
+  omp = {
+    enable = true;                 # reads config.agents.{rules,skills,mcp}; mutable state stays in $HOME
+    package = ...;                 # defaults to wrapped omp from numtide/llm-agents.nix
+    settings = { ... };            # harness-specific config and extras
+  };
+  # future harnesses (agents.claude-code, agents.codex, ...) follow the exact same shape
+};
+
+# nixosModules.default — server-side agent services (backend-agnostic secrets, no sops-nix coupling)
+agents.paseo = {
+  enable = true;
+  apiTokenFile = "...";            # accepts file path, env var, or command via secret-source options
+};
+```
+
+Enabling `agents.omp` consumes whatever is configured in
+`config.agents.{rules,skills,mcp}` without forcing those options on globally;
+enabling `agents.rules`, `agents.skills`, or `agents.mcp` configures shared
+agent state independently of which harness is enabled.
+
+### Usage
+
+Standard Home Manager / NixOS:
+
+```nix
+imports = [
+  inputs.agents.homeModules.default
+  # or inputs.agents.nixosModules.default on NixOS hosts
+];
+agents.rules.defaults.enable = true;
+agents.skills.enable = [ "..." ];
+agents.mcp.servers.context7.url = "https://mcp.context7.com/mcp";
+agents.omp.enable = true;
+```
+
+Denful in `zoldt/zen`:
 
 ```nix
 imports = [ (inputs.den.namespace "agents" [ inputs.agents ]) ];
 den.schema.conf.imports = [ agents.schema.conf ];
-den.aspects.trent.includes = [ agents.omp ]; # future: agents.claude-code, etc.
+den.aspects.trent.includes = [
+  agents.rules
+  agents.skills
+  agents.mcp
+  agents.omp # future: agents.claude-code, etc.
+];
+# Or customize options directly in any aspect's homeManager / nixos module:
+den.aspects.my-host.nixos = { config, ... }: {
+  imports = [ inputs.agents.nixosModules.default ];
+  agents.paseo = {
+    enable = true;
+    apiTokenFile = config.secrets.entries.paseo-api-token.path;
+  };
+};
 ```
 
 Running standalone anywhere:
@@ -49,7 +128,7 @@ nix run github:zoldt/agents.nix#omp
 | `modules/dendritic.nix` | `flake-file`, `den`, and `agents` namespace bootstrap + `nixfmt-tree` formatter |
 | `modules/defaults.nix` | Shared defaults, `agents.schema.conf`, and `{ }` stubs |
 | `modules/dev-shells/nix.nix` | Repo `devShells.nix` / `default` inheriting from `zoldt/dev.nix` |
-| `modules/{rules,skills,mcp,harnesses,packages,services}/` | Domain modules (auto-imported by `import-tree`) |
+| `modules/{rules,skills,mcp,harnesses,packages,services}/` | Option/implementation modules (`homeModules.default` / `nixosModules.default`) + thin `denful.agents.*` wrappers (auto-imported by `import-tree`) |
 | `.mcp.json` | Project MCP servers (`context7`, `deepwiki`) |
 | `AGENTS.md` | Rules, Denful contract, and verification workflow |
 | `CLAUDE.md` | Bridge to `AGENTS.md` (`@AGENTS.md`) |

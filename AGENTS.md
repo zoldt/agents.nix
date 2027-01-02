@@ -58,28 +58,41 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
 ## Exported contract and Denful requirements
 
 - **Published exports** (enumerated in [README.md](README.md)):
-  - Den namespace `inputs.den.namespace "agents" true` (`flake.denful.agents.*`):
-    `omp`, `rules`, `skills`, `mcp`, and `schema.conf`.
+  - Standard modules (single source of truth): `homeModules.default` (top-level
+    `agents.*` options) and `nixosModules.default` (server-side agent services).
+  - Thin Den namespace wrappers via `inputs.den.namespace "agents" true`
+    (`flake.denful.agents.*`): `base`, `omp`, `rules`, `skills`, `mcp`,
+    `paseo`, and `schema.conf`.
   - Standalone runnable wrapped agent package `packages.<system>.omp`
-    (`nix run github:zoldt/agents.nix#omp`). Bake immutable config, global
-    rules, skills, and MCP definitions into the wrapper; keep mutable auth,
-    OAuth, and session state in `$HOME`. Never rely on `git-sync` or a mutable
-    dotfiles repo.
+    (`nix run github:zoldt/agents.nix#omp`). Bake default immutable config,
+    global rules, skills, and MCP definitions into the wrapper; keep mutable
+    auth, OAuth, and session state in `$HOME`. Never rely on `git-sync` or a
+    mutable dotfiles repo.
   - AI tool packages via `packages.<system>.*` and `overlays.default`.
 - **Global rules (`agents.rules`)**: Single source of truth for Trent's
   universal cross-repo general rules (Context, Scope, Verification, Git
   handoff, Issue tracking, Upstream-first API research, One way to do each
   thing, Code is the docs, non-interactive shell flags), baked into wrapped
   agents so they do not need to be synced across repos.
-- **Denful module requirements**:
-  - **Do NOT reuse Home Manager's `programs.*`** (`programs.mcp`,
-    `programs.claude-code`, `programs.codex`, etc.) for MCP, skills, rules, or
-    harnesses. Expose everything through the `agents` Den namespace
-    (`flake.denful.agents`) and standalone wrapped packages.
-  - No `homeManagerModules.default` or `.enable = true` booleans — inclusion in
-    `includes` activates a harness (`[ agents.omp ]`, later
-    `[ agents.claude-code ]`), and namespace merging in `zen` extends
-    `agents.<harness>` or `agents.{rules,skills,mcp}` directly.
+- **Dual export & Denful module requirements**:
+  - `homeModules.default` and `nixosModules.default` are the **single source of
+    truth**, declaring typed `options.agents.*` (with `.enable` flags) so this
+    flake works identically to any standard Home Manager / NixOS flake.
+  - Thin `denful.agents.*` aspects wrap `homeModules.default` /
+    `nixosModules.default` without duplicating implementation logic.
+  - **Do NOT delegate `agents.*` to Home Manager's `programs.*`** (narrow
+    rule: never implement `agents.claude-code`, `agents.codex`, `agents.mcp`,
+    `agents.skills`, etc. by setting `programs.claude-code`, `programs.codex`,
+    `programs.mcp`, `programs.agent-skills`, or other `programs.*` options, so
+    configuring `agents.*` never creates hidden side effects on `programs.*`).
+    Use `agent-skills.lib.agent-skills` directly (`discoverCatalog`,
+    `selectSkills`, `mkBundle`, `bundle.forTarget`) instead of importing
+    `agent-skills.homeManagerModules.default`.
+  - Keep `agents.rules`, `agents.skills`, and `agents.mcp` decoupled from
+    individual harnesses: they are shared options consumed by every enabled
+    harness (and baked into standalone `packages.<system>.omp` with defaults).
+    **Never** put `[ agents.rules agents.skills agents.mcp ]` inside
+    `agents.omp.includes` as a hidden side effect of enabling `omp`.
   - Always include a `description` string on any custom `den.classes.<name>`
     or `agents.classes.<name>` declaration (required by Den's
     `classSchemaType`).
@@ -89,15 +102,17 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
     functions directly as top-level keys in `flake.denful.agents` (Den's
     `namespace.nix` strips `__functor` on import, and `coercedProviderType`
     treats named-arg functions as Den pipeline context bindings). Parameterize
-    via `agents.schema.conf`, aspect custom submodules, or namespace merging.
+    via `options.agents.*`, `agents.schema.conf`, aspect custom submodules, or
+    namespace merging.
   - Namespace-level `classes` merge automatically into `den.classes` on
     import; namespace-level `schema` (`agents.schema.conf`) is imported
     explicitly into `den.schema.conf` by `zen`.
 - **Initial scope and empty-attrset stubbing**: Configure only `omp`
   (`agents.omp` + `packages.<system>.omp`) first to wire everything end-to-end.
-  Stub every planned aspect and schema module as `{ }` (and `overlays.default`
-  as `_final: _prev: { }`) so `zen` can wire them immediately without defensive
-  shims.
+  Stub planned modules (`homeModules.default`, `nixosModules.default`),
+  aspects (`base`, `omp`, `rules`, `skills`, `mcp`, `paseo`), and `schema.conf`
+  as `{ }` (and `overlays.default` as `_final: _prev: { }`) so `zen` can wire
+  them immediately without defensive shims.
 - **Auto-discovery (`import-tree`) & layout**: Every `.nix` file under
   `modules/` is imported automatically; prefix helper files or directories
   imported explicitly with `_` so `import-tree` skips them. Keep flake/Den
@@ -125,17 +140,17 @@ Check live docs via `.mcp.json` or upstream before guessing Den or upstream APIs
     aspects included on a host targeting its hosted users.
   - Never write defensive `lib.optional` existence-check shims for sibling
     exports; rely on `{ }` stubs and real contracts.
-  - Never evaluate an unset `sops` option like
-    `config.sops.defaultSopsFile != null`; gate service-side `sops.secrets` on
-    `options ? sops` (or `options.sops.defaultSopsFile.isDefined`) in a
-    separate module from `imports`.
 - **Keep `numtide/llm-agents.nix`'s `nixpkgs` unfollowed** (no
   `inputs.nixpkgs.follows`) so builds hit the numtide binary cache.
-- **MCP servers**: Declare shared MCP servers once under `agents.mcp` and wire
-  them into each harness. Read tokens from environment variables
-  (`Bearer ${VAR}`), never hardcoded.
-- **Secrets**: Declare service-specific `sops.secrets.<name>` beside the agent
-  NixOS service that reads them (never in `zen`), safely gated on `options ? sops`.
+- **MCP servers**: Declare shared MCP servers once under `agents.mcp.servers`
+  and wire them into each enabled harness. Read tokens from environment
+  variables (`Bearer ${VAR}`) or backend-agnostic secret inputs, never
+  hardcoded.
+- **Backend-agnostic secrets**: Never import or couple to `sops-nix` or declare
+  `sops.*` options in `agents.nix`. Expose backend-agnostic secret-input
+  options supporting file paths, environment variables, or commands (e.g.
+  `apiTokenFile` or a typed secret-source submodule) so consumers wire secrets
+  from `secrets.nix`, `agenix`, OpenBao, or plain files.
 - **Standard `nixpkgs` URL & declarative `flake.nix`**: Set
   `flake-file.inputs.nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";`
   (leaving `llm-agents.nix` unfollowed). Edit `flake-file.inputs` and run
@@ -146,12 +161,12 @@ modules/
   dendritic.nix   # flake-file + den + agents namespace bootstrap, nixfmt-tree formatter
   defaults.nix    # shared defaults, agents.schema.conf, and { } stubs
   dev-shells/     # repo devShells (nix.nix: inherits zoldt/dev.nix)
-  rules/          # global agent rules (agents.rules)
-  skills/         # agent skills wiring (agents.skills)
-  mcp/            # shared MCP server definitions (agents.mcp)
-  harnesses/      # wrapped agent harnesses (starting with omp) and standalone packages
+  rules/          # global agent rules (options + thin agents.rules aspect)
+  skills/         # agent-skills.lib.agent-skills wiring (options + thin agents.skills aspect)
+  mcp/            # shared MCP server definitions (options + thin agents.mcp aspect)
+  harnesses/      # wrapped harnesses starting with omp (options + thin agents.omp aspect + package)
   packages/       # AI tool packages and overlay entries
-  services/       # server-side agent services
+  services/       # server-side agent services (options + thin agents.paseo aspect)
 ```
 
 ## Workflow and verification
