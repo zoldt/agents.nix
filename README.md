@@ -18,15 +18,17 @@ verification workflow.
 | Export | Kind | Initial stub | Purpose |
 | --- | --- | --- | --- |
 | `homeModules.default` | Home Manager module | `{ }` | Standard module (single source of truth) declaring top-level `agents.*` (`rules`, `skills`, `mcp`, `omp`, future `claude-code`/`codex`, etc.) with zero side effects on Home Manager `programs.*` |
-| `nixosModules.default` | NixOS module | `{ }` | Standard module (single source of truth) declaring server-side agent services (`agents.paseo`, etc.) with backend-agnostic secret inputs (`file`, `env`, `command` — no `sops-nix` coupling) |
+| `nixosModules.default` | NixOS module | `{ }` | Standard module (single source of truth) declaring server-side agent services (`agents.paseo`, etc.) with backend-agnostic secret inputs (`{ file; env; command; }` — no `sops-nix` coupling) |
+| `nixosModules.overlay` | NixOS module | `{ }` | Standard module applying `overlays.default` to `nixpkgs.overlays` |
 | `denful.agents.base` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` / `nixosModules.default` so Den consumers get the `agents.*` option schema without duplicating logic |
+| `denful.agents.overlay` | Den aspect | `{ }` | Thin wrapper importing `nixosModules.overlay` on `nixos` hosts in `zen` |
 | `denful.agents.omp` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and setting `agents.omp.enable = true` (does **not** pull `rules`/`skills`/`mcp` as hidden side-effect `includes`) |
-| `denful.agents.rules` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling global `agents.rules` (extensible in `zen`) |
-| `denful.agents.skills` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling shared `agents.skills` |
-| `denful.agents.mcp` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and enabling shared `agents.mcp` |
+| `denful.agents.rules` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and setting `agents.rules.enable = true` (extensible in `zen`) |
+| `denful.agents.skills` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and setting `agents.skills.enable = true` |
+| `denful.agents.mcp` | Den aspect | `{ }` | Thin wrapper importing `homeModules.default` and setting `agents.mcp.enable = true` |
 | `denful.agents.paseo` | Den aspect | `{ }` | Thin wrapper importing `nixosModules.default` and setting `agents.paseo.enable = true` |
 | `denful.agents.schema.conf` | Den schema module | `{ }` | Optional typed per-user/home harness tunables imported into `den.schema.conf` |
-| `packages.<system>.omp` | Standalone package | *(placeholder)* | `nix run github:zoldt/agents.nix#omp` (default rules/skills/MCP baked in; mutable auth/session state in `$HOME`) |
+| `packages.<system>.omp` | Standalone package | *(placeholder)* | `nix run github:zoldt/agents.nix#omp` (default rules and MCP servers baked in, with an empty default skills dir until default skill source inputs are added; mutable auth/session state in `$HOME`) |
 | `overlays.default` | nixpkgs overlay | `_final: _prev: { }` | Exposes custom AI tool packages on `pkgs` |
 | `devShells.<system>.nix` (aliased to `devShells.<system>.default`) | Dev shell | *(from `zoldt/dev.nix`)* | Inherits `inputs.dev.devShells.${system}.nix` (`nvim`, `nixd`, `nixfmt`, `nixfmt-tree`) |
 | `formatter.<system>` | Formatter | `pkgs.nixfmt-tree` | Official RFC 166 `nixfmt` via `nixfmt-tree` |
@@ -40,21 +42,26 @@ namespace independent of Home Manager's `programs.*` options:
 # homeModules.default — zero side effects on programs.{claude-code,codex,mcp,agent-skills,...}
 agents = {
   rules = {
+    enable = true;
     defaults.enable = true;        # Trent's universal cross-repo rules
     extra = { ... };               # merged across modules/aspects; consumed by every enabled harness
   };
 
   skills = {
+    enable = true;
     # Built via agent-skills.lib.agent-skills (never imports programs.agent-skills)
-    sources = { ... };
-    enable = [ ... ];              # installs to ~/.agents/skills + per-harness targets
+    sources = { ... };             # pass `path = <flake-input>;` (lib.agent-skills binds its own inputs)
+    allowlist = [ "..." ];         # skill IDs to enable from discovered sources
     explicit = { ... };            # per-skill path/target overrides
   };
 
-  mcp.servers.<name> = {           # shared across every enabled harness (never touches programs.mcp)
-    url = "...";                   # or command + args
-    headers = {
-      Authorization = "Bearer \${API_TOKEN}"; # env-var ref or secret-source wiring, never hardcoded
+  mcp = {
+    enable = true;
+    servers.<name> = {             # shared across every enabled harness (never touches programs.mcp)
+      url = "...";                 # or command + args
+      headers = {
+        Authorization = "Bearer \${API_TOKEN}"; # env-var ref or secret-source wiring, never hardcoded
+      };
     };
   };
 
@@ -69,7 +76,7 @@ agents = {
 # nixosModules.default — server-side agent services (backend-agnostic secrets, no sops-nix coupling)
 agents.paseo = {
   enable = true;
-  apiTokenFile = "...";            # accepts file path, env var, or command via secret-source options
+  apiToken.file = "...";           # typed secret-source submodule: { file; env; command; } (mutually exclusive)
 };
 ```
 
@@ -87,9 +94,15 @@ imports = [
   inputs.agents.homeModules.default
   # or inputs.agents.nixosModules.default on NixOS hosts
 ];
-agents.rules.defaults.enable = true;
-agents.skills.enable = [ "..." ];
-agents.mcp.servers.context7.url = "https://mcp.context7.com/mcp";
+agents.rules.enable = true;
+agents.skills = {
+  enable = true;
+  allowlist = [ "..." ];
+};
+agents.mcp = {
+  enable = true;
+  servers.context7.url = "https://mcp.context7.com/mcp";
+};
 agents.omp.enable = true;
 ```
 
@@ -98,6 +111,7 @@ Denful in `zoldt/zen`:
 ```nix
 imports = [ (inputs.den.namespace "agents" [ inputs.agents ]) ];
 den.schema.conf.imports = [ agents.schema.conf ];
+den.schema.host.includes = [ agents.overlay ];
 den.aspects.trent.includes = [
   agents.rules
   agents.skills
@@ -109,7 +123,7 @@ den.aspects.my-host.nixos = { config, ... }: {
   imports = [ inputs.agents.nixosModules.default ];
   agents.paseo = {
     enable = true;
-    apiTokenFile = config.secrets.entries.paseo-api-token.path;
+    apiToken.file = config.secrets.entries.paseo-api-token.path;
   };
 };
 ```
